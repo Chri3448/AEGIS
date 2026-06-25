@@ -227,7 +227,7 @@ class aegis():
     '''
     ##########################################################################
 
-    def create_sources(self, input_params, grains = 1000, epsilon = 0):
+    def create_sources(self, input_params, grains = 1000, epsilon = 0, rotmat = []):
         '''
         This function creates a list of sources, where each source has a radial distance, mass, and luminosity
         '''
@@ -323,6 +323,33 @@ class aegis():
                 # Redshifts are not supported by this source class
                 redshifts = np.zeros(num_sources)
                 single_p_redshifts = np.zeros(num_single_p_sources)
+
+            elif self.source_class_list[si] == 'independent_cartesian_multi_spectra' or self.source_class_list[si] == 'independent_cartesian_single_spectrum':
+                
+                # Draw positions for each source relative to galactic center
+                X = self.abun_lum_spec[si][0][0]
+                Y = self.abun_lum_spec[si][0][1]
+                X = self.abun_lum_spec[si][0][2]
+                x, y, z = self.draw_cartesian_positions_independent(input_params, X, Y, Z, grains = grains)
+                radii = np.sqrt(x**2 + y**2 + z**2)
+                num_sources = np.size(radii)
+                angles = np.ones([num_sources, 2])
+                angles[:,0] = np.arccos(np.clip(z/radii, -1, 1))
+                angles[:,1] = np.arctan(y/x) + np.pi/2 * (1 - np.sign(x))
+
+                # Draw luminosities for each source
+                lums = np.exp(np.linspace(np.log(self.Lmin), np.log(self.Lmax), grains))
+                lum_pdf = self.abun_lum_spec[si][1](lums[:-1], input_params) * (lums[1:]-lums[:-1])
+                luminosities = lums[self.draw_from_pdf(lums[:-1], lum_pdf/np.sum(lum_pdf), num_sources)]
+                
+                # Single photon sources are not supported by this source class
+                num_single_p_sources = 0
+                single_p_angles = np.zeros([num_single_p_sources, 2])
+                single_p_radii = np.zeros(num_single_p_sources)
+
+                # Redshifts are not supported by this source class
+                redshifts = np.zeros(num_sources)
+                single_p_redshifts = np.zeros(num_single_p_sources)
                 
             elif self.source_class_list[si] == 'dependent_multi_spectra' or self.source_class_list[si] == 'dependent_single_spectrum':
                 print('not implemented')
@@ -340,6 +367,14 @@ class aegis():
             single_p_y = single_p_radii*np.sin(single_p_angles[:,0])*np.sin(single_p_angles[:,1])
             single_p_z = single_p_radii*np.cos(single_p_angles[:,0])
             single_p_distances = np.sqrt(single_p_x**2 + single_p_y**2 + single_p_z**2)
+
+            #perform an active rotation on the sources
+            if rotmat != []:
+                rotmat = np.array(rotmat)
+                new_coordinates = hp.rotator.rotateVector(rotmat, np.stack((x, y, z), axis = 0))
+                single_p_new_coordinates = hp.rotator.rotateVector(rotmat, np.stack((single_p_x, single_p_y, single_p_z), axis = 0))
+                x, y, z = new_coordinates[0,:], new_coordinates[1,:], new_coordinates[2,:]
+                single_p_x, single_p_y, single_p_z = single_p_new_coordinates[0,:], single_p_new_coordinates[1,:], single_p_new_coordinates[2,:]
                 
             # Get the angular positions as seen from Earth
             earth_angles = np.ones([num_sources, 2])
@@ -423,7 +458,7 @@ class aegis():
         
         return source_info
 
-    def generate_photons_from_sources(self, input_params, source_info, grains = 1000):
+    def generate_photons_from_sources(self, input_params, source_info, grains = 1000, rotmat = []):
         '''
         Function returns list of photon energies and sky positions
         '''
@@ -460,7 +495,7 @@ class aegis():
         # Loop over all point sources
         self.N_source_classes = len(self.abun_lum_spec)
         for si in range(self.N_source_classes):
-            if self.source_class_list[si] == 'isotropic_faint_multi_spectra' or self.source_class_list[si] == 'independent_spherical_multi_spectra' or self.source_class_list[si] == 'independent_cylindrical_multi_spectra' or self.source_class_list[si] == 'extragalactic_isotropic_faint_multi_spectra':
+            if self.source_class_list[si] == 'isotropic_faint_multi_spectra' or self.source_class_list[si] == 'independent_spherical_multi_spectra' or self.source_class_list[si] == 'independent_cylindrical_multi_spectra' or self.source_class_list[si] == 'independent_cartesian_multi_spectra' or self.source_class_list[si] == 'extragalactic_isotropic_faint_multi_spectra':
                 if np.count_nonzero(photon_counts) == 0:
                     energies = np.array([])
                     continue
@@ -486,7 +521,7 @@ class aegis():
                 rands = np.random.rand(np.sum(source_photon_counts))
                 energies[np.where(photon_types == si)] = energy_vals[self.searchsorted2d(CDFs, rands)]
 
-            if self.source_class_list[si] == 'isotropic_faint_single_spectrum' or self.source_class_list[si] == 'independent_spherical_single_spectrum' or self.source_class_list[si] == 'independent_cylindrical_single_spectrum' or self.source_class_list[si] == 'extragalactic_isotropic_faint_single_spectrum':
+            if self.source_class_list[si] == 'isotropic_faint_single_spectrum' or self.source_class_list[si] == 'independent_spherical_single_spectrum' or self.source_class_list[si] == 'independent_cylindrical_single_spectrum' or self.source_class_list[si] == 'independent_cartesian_single_spectrum' or self.source_class_list[si] == 'extragalactic_isotropic_faint_single_spectrum':
                 if np.count_nonzero(photon_counts) == 0:
                     energies = np.array([])
                     continue
@@ -538,6 +573,12 @@ class aegis():
                 As, Es = self.draw_angles_and_energies_from_partial_map(map_vals, map_E, map_i, N_side)
                 angles = np.concatenate((angles, As))
                 energies = np.concatenate((energies, Es))
+
+        #apply rotation to photons
+        if rotmat != []:
+            vecs = hp.rotator.dir2vec(angles.T)
+            rotated_vecs = hp.rotator.rotateVector(rotmat, vecs)
+            angles = hp.rotator.vec2dir(rotated_vecs).T
 
         photon_info = {'angles':angles, 'energies':energies}
 
@@ -638,6 +679,21 @@ class aegis():
         phi_i = self.draw_from_pdf(phi, phi_integral/np.sum(phi_integral), N_draws)
         
         return r[r_i], z[z_i], phi[phi_i]
+
+    #for independently distributed R*Z*Phi abundances
+    def draw_cartesian_positions_independent(self, input_params, X, Y, Z, grains = 1000):
+        x = np.exp(np.linspace(np.log(0.001), np.log(self.Rmax), grains))
+        y = np.exp(np.linspace(np.log(0.001), np.log(self.Rmax), grains))
+        z = np.exp(np.linspace(np.log(0.001), np.log(self.Rmax), grains))
+        x_integral = X(x[:-1], input_params) * (x[1:]-x[:-1])
+        y_integral = Y(y[:-1], input_params) * (y[1:]-y[:-1])
+        z_integral = Z(z[:-1], input_params) * (z[1:]-z[:-1])
+        N_draws = np.random.poisson(np.round(np.sum(x_integral)*np.sum(y_integral)*np.sum(z_integral)).astype('int'))
+        x_i = self.draw_from_pdf(x, x_integral/np.sum(x_integral), N_draws)
+        y_i = self.draw_from_pdf(y, y_integral/np.sum(y_integral), N_draws)
+        z_i = self.draw_from_pdf(z, z_integral/np.sum(z_integral), N_draws)
+        
+        return x[x_i], y[y_i], z[z_i]
     
     #for full non-isotropic healpix maps
     def draw_angles_and_energies_from_full_map(self, map_vals, map_E, N_draws = 0):
