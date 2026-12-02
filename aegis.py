@@ -161,7 +161,7 @@ class aegis():
         x_cdf = np.cumsum(x_pdf)
         x_rands = np.random.rand(Ndraws)
         x_indices = np.searchsorted(x_cdf, x_rands)
-        y_cdfs = np.cumsum(pdf, axis = 1)/(np.tile(np.sum(pdf, axis = 1), (np.size(pdf[0,:]),1)).T + 1e-15) #1e-15 for divide by zero error
+        y_cdfs = np.cumsum(pdf, axis = 1)/(np.tile(np.sum(pdf, axis = 1), (np.size(pdf[0,:]),1)).T + 1e-35) #1e-35 for divide by zero error
         y_rands = np.random.rand(Ndraws)
         y_indices = np.zeros(np.size(x_indices), dtype = 'int')
         for i in range(np.size(pdf[:,0])):
@@ -658,7 +658,7 @@ class aegis():
         theta_integral = Theta(theta[:-1], input_params) * np.sin((theta[:-1])) * (theta[1:]-theta[:-1])
         phi_integral = Phi(phi[:-1], input_params) * (phi[1:]-phi[:-1])
         N_draws = np.random.poisson(np.round(np.sum(r_integral)*np.sum(theta_integral)*np.sum(phi_integral)).astype('int'))
-        r_i = self.draw_from_pdf(r, r_integral/(np.sum(r_integral) + 1e-15), N_draws)
+        r_i = self.draw_from_pdf(r, r_integral/(np.sum(r_integral) + 1e-35), N_draws)
         theta_i = self.draw_from_pdf(theta, theta_integral/np.sum(theta_integral), N_draws)
         phi_i = self.draw_from_pdf(phi, phi_integral/np.sum(phi_integral), N_draws)
         
@@ -755,67 +755,6 @@ class aegis():
         e_indices = self.draw_from_pdf(np.arange(0,len(e)-1), int_terms/np.sum(int_terms), num_photons)
         energies = e[e_indices]
         return energies
-
-    '''
-    #for general non-isotropic abundances (requires large RAM)
-    def draw_masses_radii_angles(self, input_params, abundance, luminosity, N_draws = 0, grains = 100):
-        #intensityLim = 0.1#expected photons/bin <--not sure if this is justified, so turned off
-        block = int(grains/10)
-        massVals = np.geomspace(self.Mmin, self.Mmax, grains+1)
-        radiusVals = np.geomspace(self.Rmin, self.Rmax, grains+1)
-        thetaVals = np.linspace(0,np.pi,grains+1)
-        phiVals = np.linspace(0,2*np.pi,grains+1)
-        massPDF, radiusPDF, thetaPDF, phiPDF = np.zeros(grains), np.zeros(grains), np.zeros(grains), np.zeros(grains)
-        for i in np.linspace(0, grains-block, int(grains/block)).astype(int):
-            for j in np.linspace(0, grains-block, int(grains/block)).astype(int):
-                for k in np.linspace(0, grains-block, int(grains/block)).astype(int):
-                    massArray = np.tile(massVals[1:],(block,block,block,1)).T
-                    radiusArray = np.tile(np.tile(radiusVals[1+i:1+i+block],(grains,1)).T,(block,block,1,1)).T
-                    thetaArray = np.tile(np.tile(thetaVals[1+j:1+j+block],(block,1)).T,(grains,block,1,1))
-                    phiArray = np.tile(phiVals[1+k:1+k+block],(grains,block,block,1))
-                    PDF = abundance(input_params, massArray, radiusArray, thetaArray, phiArray)
-                    del phiArray
-                    luminosityArray, sigArray = luminosity(input_params, massArray, radiusArray)
-                    del massArray, sigArray
-                    dM = np.tile(massVals[1:]-massVals[:-1],(block,block,block,1)).T
-                    dR = np.tile(np.tile(radiusVals[1+i:1+i+block]-radiusVals[i:i+block],(grains,1)).T,(block,block,1,1)).T
-                    dT = thetaVals[1]-thetaVals[0]
-                    dP = phiVals[1]-phiVals[0]
-                    integrand = PDF*radiusArray**2*np.sin(thetaArray)*dM*dR*dT*dP
-                    del PDF, dM, dR
-                    distanceArray = np.sqrt((self.GC_to_earth + radiusArray*np.cos(thetaArray))**2 + (radiusArray*np.sin(thetaArray))**2)
-                    del radiusArray, thetaArray
-                    #intensityArray = integrand*luminosityArray*self.exposure/(4*np.pi*distanceArray**2) <--not sure if this is justified, so turned off
-                    integrand = np.where(intensityArray < intensityLim, 0, integrand)
-                    massPDF += np.sum(integrand, axis = (1,2,3))
-                    radiusPDF[i:i+block] += np.sum(integrand, axis = (0,2,3))
-                    thetaPDF[j:j+block] += np.sum(integrand, axis = (0,1,3))
-                    phiPDF[k:k+block] += np.sum(integrand, axis = (0,1,2))
-        print('pdfs')
-        if N_draws == 0:
-            N_draws = int(round(np.sum(massPDF)))
-        print(N_draws)
-        masses = massVals[self.draw_from_pdf(massVals[1:], massPDF/np.sum(massPDF), N_draws)]
-        radii = massVals[self.draw_from_pdf(massVals[1:], massPDF/np.sum(massPDF), N_draws)]
-        angles = np.ones((N_draws, 2))
-        angles[:,0] = thetaVals[self.draw_from_pdf(thetaVals[1:], thetaPDF/np.sum(thetaPDF), N_draws)]
-        angles[:,1] = phiVals[self.draw_from_pdf(phiVals[1:], phiPDF/np.sum(phiPDF), N_draws)]
-        return masses, radii, angles
-    
-    #returns N_draws angles with granularity set by grains. Takes angular function density(theta, phi)
-    def draw_angles_from_density(self, density, N_draws, grains = 10000):
-        thetaVals = np.linspace(0,np.pi,grains)
-        phiVals = np.linspace(0,2*np.pi,grains)
-        PDF = density(np.tile(thetaVals[1:],(grains-1,1)).T, np.tile(phiVals[1:],(grains-1,1)))
-        integrand = PDF*(np.tile(np.sin(thetaVals[1:]),(grains-1,1)).T)
-        thetaPDF = np.sum(integrand, axis = 1)
-        phiPDF = np.sum(integrand, axis = 0)
-        angles = np.ones((N_draws, 2))
-        angles[:,0] = thetaVals[self.draw_from_pdf(thetaVals[1:], thetaPDF/np.sum(thetaPDF), N_draws)]
-        angles[:,1] = phiVals[self.draw_from_pdf(phiVals[1:], phiPDF/np.sum(phiPDF), N_draws)]
-
-        return angles
-    '''
 
     ##########################################################################
     '''
@@ -969,7 +908,7 @@ class aegis():
         
         return partial_map[0][roi_pix_i, :]
     
-    def get_counts_histogram_from_roi_map(self, roi_map, mincount, maxcount, N_countbins, countbinspace = 'custom'):
+    def get_counts_histogram_from_roi_map(self, roi_map, mincount, maxcount, N_countbins, countbinspace = 'linear'):
         if countbinspace == 'linear':
             countbins = np.linspace(mincount, maxcount, N_countbins + 1)
         elif countbinspace == 'log':
@@ -979,35 +918,20 @@ class aegis():
                 if num_points < 3:
                     raise ValueError("num_points must be at least 3")
                 
-                # Generate many logarithmically spaced samples between 1 and maxcount.
-                extra_samples = (num_points - 3) * 10  # Adjust multiplier if necessary.
+                extra_samples = (num_points - 3) * 10
                 log_samples = np.logspace(0, np.log10(maxcount), num=extra_samples, endpoint=True)
-                
-                # Convert to integers.
                 int_samples = np.floor(log_samples).astype(int)
-                
-                # Remove duplicates.
                 unique_ints = np.unique(int_samples)
-                
-                # Ensure that 1 and maxcount are in the unique set.
                 if 1 not in unique_ints:
                     unique_ints = np.sort(np.append(unique_ints, 1))
                 if maxcount not in unique_ints:
                     unique_ints = np.sort(np.append(unique_ints, maxcount))
-                
-                # Extract values strictly between 1 and maxcount for the intermediate portion.
                 mask = (unique_ints > 1) & (unique_ints < maxcount)
                 intermediate_pool = unique_ints[mask]
-                
-                # We need exactly (num_points - 3) intermediate values.
                 if len(intermediate_pool) < num_points - 3:
                     raise ValueError("Not enough unique intermediate values were generated; try increasing extra_samples.")
-                
-                # Select (num_points - 3) values evenly from the intermediate pool.
                 indices = np.linspace(0, len(intermediate_pool) - 1, num_points - 3, dtype=int)
                 intermediate = intermediate_pool[indices]
-                
-                # Build the final array.
                 final = np.concatenate(([0, 1], intermediate, [maxcount]))
                 return final
 
@@ -1018,7 +942,7 @@ class aegis():
             hist[:,Ei] = np.histogram(roi_map[:,Ei], bins = countbins)[0]
         countbins[-1] -= 1
             
-        return hist, countbins
+        return hist
     
     def get_roi_pix_indices(self, N_side):
         N_pix = 12*N_side**2
@@ -1233,28 +1157,29 @@ class aegis():
         If 'exposure_map' is a string, the function will try and load a healpix map and use it accordingly.
 
         :param photon_info: dictionary of photon_angles
-        :param exposure_map: function of sky angles (theta, phi) describing the direction-dependent exposure. Or a file path name to a healpix map of the expsoure
+        :param exposure_map: A file path name to a healpix map of the expsoure
+        :param exposure_map_E: A file path name to an array of energies for the healpix map of the expsoure
         :returns: modified photon_dict
         """
-        exposure_map = obs_info['exposure_map']
+
+        exposure_map, exposure_map_E = obs_info['exposure_map']
         
         # If there is no exposure map, we assume the exposure is constant and do not modify the photon list
         if exposure_map is None:
             return photon_info
-        return photon_info
 
         # If exposure_map is a string, try to load a healpy map
         if isinstance(exposure_map, str): 
             try:
-                hpx_map = np.load(exposure_map)
+                hpx_map, hpx_map_E = np.load(exposure_map), np.load(exposure_map_E)
             except FileNotFoundError:
                 raise FileNotFoundError('Exposure map must be either the relative file path name of a healpy exposure map or a function of sky angles f(theta,phi)')
             # Create the exposure_map funciton from the healpy exposure map
             nside = hp.npix2nside(len(hpx_map))
-            def exposure_map(theta, phi): return hpx_map[hp.ang2pix(nside, theta, phi)]
+            def exposure_map(theta, phi, E): return hpx_map[hp.ang2pix(nside, theta, phi)][np.searchsorted(hpx_map_E, E) - 1]
 
         # Get the exposure for each photon
-        exposures = exposure_map(*photon_info['angles'].T)
+        exposures = exposure_map(*photon_info['angles'].T, photon_info['energies'])
 
         # Double check that the exposure used to generate photons is consistent with this exposure map
         # If they are not consistent, the exposure_map is rescaled
@@ -1267,16 +1192,12 @@ class aegis():
         # Calculate the probability of rejecting the photon
         probabilities = 1 - exposures / self.exposure
 
-        # Determine indices of removed photons randomly
-        remove_photon_indices = (probabilities > np.random.random_sample(len(probabilities)))
+        # Determine indices of kept photons randomly
+        keep_photon_indices = (probabilities < np.random.random_sample(len(probabilities)))
 
         # take these photons out of the photon dict
         for key, values in photon_info.items():
-            photon_info[key] = values[remove_photon_indices]
-
-        if self.debug:
-            print(f'\t-->Using direction-dependent exposure, {remove_photon_indices.sum()} photons removed')
-            print(f'\t-->There are {~remove_photon_indices.sum()} photons remaining')
+            photon_info[key] = values[keep_photon_indices]
 
         return photon_info
     
